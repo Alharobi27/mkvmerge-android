@@ -3,8 +3,8 @@ If you are familiar with MKVToolNix GUI, MKV Packer is the android version app t
 
 Gabung video, audio, dan subtitle tanpa render, pilih track, atur bahasa dan default, serta sambung video. Satu APK untuk armv7a, armv8a (arm64), x86, dan x86_64, Android 5 ke atas. Pakai FFmpeg tanpa render, jadi kualitas video dan audio tidak berubah.
 
-I didn't build the code my self, i did that in Claude. You may experience some bugs.
+I didn't build the code myself, i did that in Claude. You may experience some bugs.
 
-English is available, don't worry about the screenshot:
+English is available, the screenshot is just for preview:
 
 <img width="325" height="286" alt="2d669a79-b2f7-44c9-a35d-ff894b48ed57" src="https://github.com/user-attachments/assets/ed121a1d-6fea-4770-8cf1-8d2993561de4" />
