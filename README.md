@@ -5,4 +5,5 @@ Gabung video, audio, dan subtitle tanpa render, pilih track, atur bahasa dan def
 
 I didn't build the code my self, i did that in Claude. You may experience some bugs.
 
+English is available, don't worry about the screenshot:
 <img width="325" height="286" alt="2d669a79-b2f7-44c9-a35d-ff894b48ed57" src="https://github.com/user-attachments/assets/ed121a1d-6fea-4770-8cf1-8d2993561de4" />
