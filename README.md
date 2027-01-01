@@ -6,6 +6,9 @@ English is available for the latest update, the screenshot is just for preview:
 
 <img width="325" height="286" alt="2d669a79-b2f7-44c9-a35d-ff894b48ed57" src="https://github.com/user-attachments/assets/ed121a1d-6fea-4770-8cf1-8d2993561de4" />
 
+## Note
+I didn't build the code myself, i did that in Claude. You may experience some bugs (e.g.; you can't demand multiple processes at one time, you need to wait for one process to be done before merging or extracting another file, otherwise you will get some errors).
+
 ## Fitur (versi 3)
 - Gabung video, audio, subtitle, chapter (OGM, XML Matroska, FFmetadata), gambar, dan font ke MKV
 - Atur urutan track, nama, bahasa, delay, default, dan forced
@@ -25,12 +28,8 @@ English is available for the latest update, the screenshot is just for preview:
 - Build : Gradle 8.9, Android Gradle Plugin 8.7.3
 - CI : GitHub Action
 
-
 ## Lisensi
 - Kode aplikasi: MIT (lihat [LICENSE](LICENSE))
 - [FFmpeg](https://ffmpeg.org) dan [FFmpegKit](https://github.com/arthenica/ffmpeg-kit): LGPL v3.0
   ([teks lisensi](app/src/main/assets/LGPL-3.0.txt))
 - [smart-exception](https://github.com/arthenica/smart-exception): BSD 3-Clause
-
-## Note
-I didn't build the code myself, i did that in Claude. You may experience some bugs (e.g.; you can't demand multiple processes at one time, you need to wait for one process to be done before merging or extracting another file, otherwise you will get some errors).
