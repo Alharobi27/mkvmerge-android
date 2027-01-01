@@ -28,7 +28,7 @@ If you are familiar with MKVToolNix GUI, MKV Packer is the android version app t
   ([teks lisensi](app/src/main/assets/LGPL-3.0.txt))
 - [smart-exception](https://github.com/arthenica/smart-exception): BSD 3-Clause
 
-
+## Note
 I didn't build the code myself, i did that in Claude. You may experience some bugs (e.g.; you can't demand multiple processes at one time, you need to wait for one process to be done before merging or extracting another file, otherwise you will get some errors).
 
 English is available for the latest update, the screenshot is just for preview:
