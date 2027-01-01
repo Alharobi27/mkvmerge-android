@@ -43,15 +43,8 @@ jobs:
           unzip -o mkvgabung.zip
           mkdir -p mkvgabung/app/libs
           cp ffmpeg-kit.aar mkvgabung/app/libs/
-          gradle -p mkvgabung assembleDebug --no-daemon
-      - name: Buat SHA-256
-        run: |
-          cd mkvgabung/app/build/outputs/apk/debug
-          sha256sum *.apk | tee SHA256SUMS.txt
-          { echo '### SHA-256'; echo '```'; cat SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          gradle -p mkvgabung assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: MKVGabung-apk
-          path: |
-            mkvgabung/app/build/outputs/apk/debug/*.apk
-            mkvgabung/app/build/outputs/apk/debug/SHA256SUMS.txt
+          name: MKV-Packer-v3-unsigned
+          path: mkvgabung/app/build/outputs/apk/release/*.apk
