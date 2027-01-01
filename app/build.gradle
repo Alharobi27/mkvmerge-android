@@ -1,0 +1,20 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'id.mkvgabung'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'id.mkvgabung'
+        minSdk 21
+        targetSdk 35
+        versionCode 30
+        versionName '3'
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
+    }
+    lint { checkReleaseBuilds false }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    implementation files('libs/ffmpeg-kit.aar')
+    implementation 'com.arthenica:smart-exception-java:0.2.1'
+}
+base { archivesName = 'MKV-Packer' }

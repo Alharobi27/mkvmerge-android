@@ -40,11 +40,10 @@ jobs:
           gradle-version: '8.9'
       - name: Rakit APK
         run: |
-          unzip -o mkvgabung.zip
-          mkdir -p mkvgabung/app/libs
-          cp ffmpeg-kit.aar mkvgabung/app/libs/
-          gradle -p mkvgabung assembleRelease --no-daemon
+          mkdir -p app/libs
+          cp ffmpeg-kit.aar app/libs/
+          gradle assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: MKV-Packer-v3-unsigned
-          path: mkvgabung/app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/*.apk
