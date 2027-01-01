@@ -14,10 +14,10 @@ If you are familiar with MKVToolNix GUI, MKV Packer is the android version app t
 - Bahasa Indonesia dan Inggris; tema otomatis, terang, atau gelap
 
 ## Tech Stack:
-Platform : Android 5.0+ (minSdk 21, targetSdk 35)
-Mesin media : FFmpeg melalui FFmpegKit 6.0 LTS (dirakit dari sumber)
-Arsitektur : armeabi-v7a, arm64-v8a, x86, x86_64
-Build : Gradle 8.9, Android Gradle Plugin 8.7.3
+- Platform : Android 5.0+ (minSdk 21, targetSdk 35)
+- Mesin media : FFmpeg melalui FFmpegKit 6.0 LTS (dirakit dari sumber)
+- Arsitektur : armeabi-v7a, arm64-v8a, x86, x86_64
+- Build : Gradle 8.9, Android Gradle Plugin 8.7.3
 
 ## Lisensi
 - Kode aplikasi: MIT (lihat [LICENSE](LICENSE))
