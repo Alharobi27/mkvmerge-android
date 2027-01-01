@@ -9,7 +9,7 @@ English is available for the latest update, the screenshot is just for preview:
 ## Note
 I didn't build the code myself, i did that in Claude. You may experience some bugs (e.g.; you can't demand multiple processes at one time, you need to wait for one process to be done before merging or extracting another file, otherwise you will get some errors).
 
-## Fitur (versi 3)
+## Fitur (Versi 3)
 - Gabung video, audio, subtitle, chapter (OGM, XML Matroska, FFmetadata), gambar, dan font ke MKV
 - Atur urutan track, nama, bahasa, delay, default, dan forced
 - Sambung video berformat sama; split per durasi atau ukuran (perkiraan), chapter ikut ke tiap bagian
