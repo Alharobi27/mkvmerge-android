@@ -34,6 +34,9 @@ final class Core {
         String type = "", codec = "", detail = "", fileName = "", mime = "";
         String name = "", language = "", delay = "";
         boolean use = true, expanded, def, forced, attachedPic;
+        long bitrate, bytes;    // bytes: ukuran track, sering hanya perkiraan
+        boolean exact;
+        boolean mkvVtt;         // S_TEXT/WEBVTT: dibaca sendiri oleh aplikasi
         Map<String, String> tags = new LinkedHashMap<>();
 
         boolean isPicture() {
@@ -58,6 +61,8 @@ final class Core {
         boolean useChapters = true;
         String language = "";   // dari nama file (mode batch)
         boolean manual;         // ditambahkan lewat panel pasangan
+        boolean checked = true; // ekstrak batch
+        String coverFile;       // salinan cover untuk ditampilkan di tab Info
         final List<Track> tracks = new ArrayList<>();
         final List<Chapter> chapters = new ArrayList<>();
         final Map<String, String> tags = new LinkedHashMap<>();
@@ -78,6 +83,111 @@ final class Core {
         String input(Source source);
     }
 
+    // ---------- ukuran ----------
+
+    static String size(long bytes, Locale locale) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1L << 20) return String.format(locale, "%.0f KB", bytes / 1024.0);
+        if (bytes < 1L << 30) return String.format(locale, "%.1f MB", bytes / (double) (1L << 20));
+        return String.format(locale, "%.2f GB", bytes / (double) (1L << 30));
+    }
+
+    /** Ukuran dari statistik MKV, atau dari bitrate; sisanya dibagi dari ukuran file. */
+    static void estimate(Source source) {
+        long rest = source.size;
+        List<Track> unknown = new ArrayList<>();
+        for (Track t : source.tracks) {
+            t.bytes = 0;
+            t.exact = false;
+            for (Map.Entry<String, String> e : t.tags.entrySet()) {
+                if (!e.getKey().toUpperCase(Locale.ROOT).startsWith("NUMBER_OF_BYTES")) continue;
+                try {
+                    t.bytes = Long.parseLong(e.getValue().trim());
+                    t.exact = t.bytes > 0;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            if (t.bytes <= 0 && t.bitrate > 0 && source.duration > 0) t.bytes = (long) (t.bitrate * source.duration / 8);
+            if (t.bytes > 0) rest -= t.bytes;
+            else unknown.add(t);
+        }
+        // yang kecil diberi perkiraan dulu, sisanya untuk video
+        int videos = 0;
+        for (Track t : unknown) {
+            if (t.type.equals("video") && !t.isPicture()) {
+                videos++;
+                continue;
+            }
+            long guess = t.type.equals("audio") ? (long) (24000 * source.duration) : 100 * 1024;
+            t.bytes = Math.max(0, Math.min(guess <= 0 ? rest : guess, rest));
+            rest -= t.bytes;
+        }
+        for (Track t : unknown)
+            if (t.type.equals("video") && !t.isPicture()) t.bytes = Math.max(0, rest) / videos;
+        if (source.tracks.size() == 1 && source.size > 0) {
+            source.tracks.get(0).bytes = Math.min(source.size, Math.max(source.tracks.get(0).bytes, 0));
+        }
+    }
+
+    /** Bagian file yang ikut ke hasil gabungan. */
+    static long pickedBytes(Source source) {
+        if (source.kind != MEDIA) return source.useChapters ? source.size : 0;
+        long sum = 0;
+        boolean all = true;
+        for (Track t : source.tracks) {
+            if (t.use) sum += t.bytes;
+            else all = false;
+        }
+        return all ? source.size : Math.min(sum, source.size > 0 ? source.size : sum);
+    }
+
+    /** Berapa file dari urutan teratas yang muat. */
+    static int fit(List<Long> sizes, long free, boolean split) {
+        long total = 0, largest = 0;
+        int n = 0;
+        for (long one : sizes) {
+            total += one;
+            largest = Math.max(largest, one);
+            if (total + (split ? largest : 0) > free) break;
+            n++;
+        }
+        return n;
+    }
+
+    /** units: detik, menit, jam. */
+    static String remaining(long seconds, String[] units) {
+        if (seconds < 60) return seconds + " " + units[0];
+        if (seconds < 3600) return seconds / 60 + " " + units[1] + " " + seconds % 60 + " " + units[0];
+        return seconds / 3600 + " " + units[2] + " " + seconds / 60 % 60 + " " + units[1];
+    }
+
+    // ---------- tema ----------
+
+    static final String[] THEMES = {"light", "dark", "red", "yellow", "green", "blue",
+            "purple", "orange", "pink", "teal", "brown", "lime"};
+    static final String[] THEME_NAMES = {"White", "Black", "Red", "Yellow", "Green", "Blue",
+            "Purple", "Orange", "Pink", "Teal", "Brown", "Lime"};
+    static final String[] THEME_NAMES_ID = {"Putih", "Hitam", "Merah", "Kuning", "Hijau", "Biru",
+            "Ungu", "Jingga", "Pink", "Toska", "Cokelat", "Limau"};
+
+    /** latar, kartu, teks, teks redup, tombol, teks tombol, tombol lembut, teks berwarna. */
+    static String[] palette(String theme) {
+        switch (theme) {
+            case "dark": return new String[]{"#101114", "#1C1E24", "#ECEDF2", "#A0A3AF", "#A5B4FC", "#1E1B4B", "#2C2F45", "#A5B4FC"};
+            case "red": return new String[]{"#FDF3F3", "#FFFFFF", "#241616", "#6F5A5A", "#B3261E", "#FFFFFF", "#FBE0DE", "#9F1F18"};
+            case "yellow": return new String[]{"#FFFBEA", "#FFFFFF", "#221E0E", "#6B6244", "#FACC15", "#231B00", "#FDF0B5", "#6E5200"};
+            case "green": return new String[]{"#F1F9F3", "#FFFFFF", "#122017", "#52685A", "#1B6E3C", "#FFFFFF", "#D8F0DF", "#17603A"};
+            case "blue": return new String[]{"#F0FAFF", "#FFFFFF", "#0C1F2B", "#48626F", "#38BDF8", "#04263A", "#D3F0FE", "#005E8A"};
+            case "purple": return new String[]{"#F8F3FC", "#FFFFFF", "#1E1426", "#66556F", "#6F32A0", "#FFFFFF", "#EDDFF7", "#63298F"};
+            case "orange": return new String[]{"#FFF5EE", "#FFFFFF", "#27180C", "#715843", "#B84A00", "#FFFFFF", "#FFE3CC", "#8F3900"};
+            case "pink": return new String[]{"#FDF2F7", "#FFFFFF", "#27121C", "#715563", "#B0175F", "#FFFFFF", "#FBDCEA", "#99104F"};
+            case "teal": return new String[]{"#EFF9F9", "#FFFFFF", "#0E2021", "#476567", "#00696E", "#FFFFFF", "#D0EEEF", "#005A5F"};
+            case "brown": return new String[]{"#F9F5F2", "#FFFFFF", "#221914", "#6A5A50", "#7A4A2E", "#FFFFFF", "#EEE0D6", "#6B3F26"};
+            case "lime": return new String[]{"#F8FCEB", "#FFFFFF", "#1A2108", "#586340", "#A3D900", "#1B2600", "#E6F6AE", "#456000"};
+            default: return new String[]{"#F4F5FA", "#FFFFFF", "#1B1C22", "#666A78", "#4F46E5", "#FFFFFF", "#E8E7FD", "#4F46E5"};
+        }
+    }
+
     // ---------- chapter ----------
 
     static String time(long ms) {
@@ -92,13 +202,15 @@ final class Core {
         return Math.round(seconds * 1000);
     }
 
-    /** Mengenali OGM, XML Matroska, dan FFmetadata. Daftar kosong bila bukan file chapter. */
+    /** Mengenali CUE, OGM, XML Matroska, dan FFmetadata. Daftar kosong bila bukan file chapter. */
     static List<Chapter> parseChapters(String text) {
         if (text.startsWith("\uFEFF")) text = text.substring(1);
         String trimmed = text.trim();
         List<Chapter> result = new ArrayList<>();
         try {
-            if (trimmed.startsWith(";FFMETADATA")) {
+            if (isCue(trimmed)) {
+                result.addAll(parseCue(trimmed));
+            } else if (trimmed.startsWith(";FFMETADATA")) {
                 for (String block : trimmed.split("\\[CHAPTER\\]")) {
                     Map<String, String> data = new LinkedHashMap<>();
                     for (String line : block.split("\\r?\\n")) {
@@ -169,6 +281,52 @@ final class Core {
             String title = c.title.replaceAll("([=;#\\\\])", "\\\\$1").replace('\n', ' ');
             out.append("[CHAPTER]\nTIMEBASE=1/1000\nSTART=").append(c.start)
                     .append("\nEND=").append(end).append("\ntitle=").append(title).append('\n');
+        }
+        return out.toString();
+    }
+
+    // ---------- cue sheet ----------
+
+    private static final Pattern CUE_TRACK = Pattern.compile("(?im)^\\s*TRACK\\s+\\d+\\s+\\S+\\s*$");
+    private static final Pattern CUE_INDEX = Pattern.compile("(?i)^INDEX\\s+0*1\\s+(\\d+):(\\d+):(\\d+)$");
+
+    private static boolean isCue(String text) {
+        return !text.startsWith("<") && !text.startsWith(";") && CUE_TRACK.matcher(text).find();
+    }
+
+    private static List<Chapter> parseCue(String text) {
+        List<Chapter> out = new ArrayList<>();
+        boolean inTrack = false;
+        String title = "";
+        for (String raw : text.split("\\r?\\n|\\r")) {
+            String line = raw.trim();
+            String upper = line.toUpperCase(Locale.ROOT);
+            if (upper.startsWith("TRACK ")) {
+                inTrack = true;
+                title = "";
+            } else if (inTrack && upper.startsWith("TITLE ")) {
+                title = line.substring(6).trim();
+                if (title.length() > 1 && title.startsWith("\"") && title.endsWith("\""))
+                    title = title.substring(1, title.length() - 1);
+            } else if (inTrack) {
+                Matcher m = CUE_INDEX.matcher(line);
+                // 75 frame per detik
+                if (m.matches()) out.add(new Chapter(Long.parseLong(m.group(1)) * 60000
+                        + Long.parseLong(m.group(2)) * 1000 + Long.parseLong(m.group(3)) * 1000 / 75, -1, title));
+            }
+        }
+        return out;
+    }
+
+    static String toCue(List<Chapter> chapters, String fileName) {
+        StringBuilder out = new StringBuilder("FILE \"").append(fileName.replace('"', '\'')).append("\" WAVE\n");
+        for (int i = 0; i < chapters.size(); i++) {
+            Chapter c = chapters.get(i);
+            long frames = Math.round(c.start * 75 / 1000.0);
+            out.append(String.format(Locale.ROOT, "  TRACK %02d AUDIO\n", i + 1));
+            out.append("    TITLE \"").append(c.title.replace('"', '\'').replace('\n', ' ')).append("\"\n");
+            out.append(String.format(Locale.ROOT, "    INDEX 01 %02d:%02d:%02d\n",
+                    frames / 4500, frames / 75 % 60, frames % 75));
         }
         return out.toString();
     }
@@ -305,7 +463,7 @@ final class Core {
         if (e.matches("mp4|mkv|webm|avi|mov|m4v|ts|m2ts|flv|wmv|mpg|mpeg|3gp|h264|h265|hevc")) return T_VIDEO;
         if (e.matches("mp3|m4a|aac|ac3|eac3|flac|opus|ogg|mka|dts|wav")) return T_AUDIO;
         if (e.matches("srt|ass|ssa|vtt|sup|sub|idx|mks")) return T_SUBTITLE;
-        if (e.matches("txt|xml")) return T_CHAPTER;
+        if (e.matches("txt|xml|cue")) return T_CHAPTER;
         return T_OTHER;
     }
 

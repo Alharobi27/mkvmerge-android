@@ -45,5 +45,5 @@ jobs:
           gradle assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: MKV-Packer-v3-unsigned
+          name: MKV-Packer-v4.5-unsigned
           path: app/build/outputs/apk/release/*.apk

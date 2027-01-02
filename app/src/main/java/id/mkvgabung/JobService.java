@@ -13,10 +13,14 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
+import android.system.Os;
+import android.system.OsConstants;
 
 import com.arthenica.ffmpegkit.FFmpegKit;
+import com.arthenica.ffmpegkit.FFmpegKitConfig;
 import com.arthenica.ffmpegkit.FFmpegSession;
 import com.arthenica.ffmpegkit.FFprobeKit;
 import com.arthenica.ffmpegkit.FFprobeSession;
@@ -36,7 +40,7 @@ import java.util.concurrent.TimeUnit;
 public class JobService extends Service {
     /** Perintah dibuat tepat sebelum dijalankan, karena alamat saf: hanya bisa dipakai sekali. */
     interface Command {
-        String[] make() throws Exception;
+        String[] make(String output) throws Exception;
     }
 
     static class Step {
@@ -53,6 +57,19 @@ public class JobService extends Service {
         double splitSeconds;
         boolean keepChapters;
         boolean done;
+        Maker maker;          // teks yang dibuat sendiri (VTT)
+        boolean direct;       // hasil ditulis langsung ke tujuan
+        Uri partial;          // file tujuan yang sedang ditulis
+        boolean keepDestination; // menimpa file yang sudah berisi: jangan ditulis langsung atau dihapus
+        String title = "", reason = "";
+        boolean incomplete;
+        long estimate;
+        boolean exact;
+        final List<Uri> saved = new ArrayList<>();
+    }
+
+    interface Maker {
+        String make() throws Exception;
     }
 
     /** Satu baris di ringkasan: satu pasangan, atau satu video pada ekstrak batch. */
@@ -60,6 +77,19 @@ public class JobService extends Service {
         String label = "", reason = "", detail;
         int status = PENDING;
         final List<Step> steps = new ArrayList<>();
+        Object tag;           // pasangan atau video asalnya
+        boolean warned;
+
+        boolean allDone() {
+            for (Step s : steps) if (!s.done) return false;
+            return !steps.isEmpty();
+        }
+
+        long bytes() {
+            long sum = 0;
+            for (Step s : steps) sum += s.estimate;
+            return sum;
+        }
     }
 
     static final int PENDING = 0, OK = 1, WARNED = 2, SKIPPED = 3, FAILED = 4;
@@ -72,7 +102,13 @@ public class JobService extends Service {
     // keadaan yang dibaca oleh layar
     static volatile boolean running, cancelled, visible;
     static volatile int percent = -1, current;
-    static volatile long bytes;
+    static volatile long bytes, eta = -1;
+    static volatile boolean usedTemp;
+    static int waiting;
+    static String etaText = "";
+    static String[] units = {"sec", "min", "h"};
+    private long startedAt, pausedFor;
+    private int startPercent = -1;
     static volatile String result, error;
     static String runningText = "", doneText = "", notesText = "", failText = "", cancelText = "", askText = "";
     static String cancelLabel = "Batal";
@@ -136,6 +172,9 @@ public class JobService extends Service {
             startForeground(PROGRESS, progressNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         else
             startForeground(PROGRESS, progressNotification());
+        startedAt = System.currentTimeMillis();
+        pausedFor = 0;
+        startPercent = -1;
         new Thread(this::work).start();
         return START_NOT_STICKY;
     }
@@ -155,7 +194,7 @@ public class JobService extends Service {
             for (int i = 0; i < jobs.size() && !cancelled && !halted; i++) {
                 current = i;
                 Job job = jobs.get(i);
-                if (job.status == OK || job.status == WARNED) continue;
+                if (job.allDone()) continue;
                 halted = process(job, i);
             }
         } finally {
@@ -185,7 +224,6 @@ public class JobService extends Service {
     /** Mengembalikan true bila seluruh antrean harus berhenti. */
     private boolean process(Job job, int number) {
         int retries = 0;
-        boolean warned = false;
         job.detail = null;
         if (job.steps.isEmpty()) {
             job.status = SKIPPED;   // alasannya sudah diisi saat antrean dibuat
@@ -195,6 +233,7 @@ public class JobService extends Service {
         job.reason = "";
         for (int i = 0; i < job.steps.size(); i++) {
             Step step = job.steps.get(i);
+            step.reason = "";
             while (!step.done) {
                 String failure = attempt(step, number, i, job.steps.size());
                 if (cancelled) {
@@ -206,7 +245,7 @@ public class JobService extends Service {
                     break;
                 }
                 job.detail = failure.substring(Math.max(0, failure.length() - 1500));
-                job.reason = Core.shortReason(failure);
+                job.reason = step.reason = Core.shortReason(failure);
                 int choice = policy == ASK ? ask(job) : policy;
                 if (cancelled) {
                     clean(step);
@@ -215,20 +254,19 @@ public class JobService extends Service {
                 if (choice == RETRY && (policy != RETRY || ++retries <= 2)) continue;
                 if (choice == WARN) {
                     if (salvage(step)) {
-                        warned = true;
-                        step.done = true;
-                        break;
+                        job.warned = step.incomplete = step.done = true;
                     }
-                    job.status = FAILED;
-                } else {
-                    job.status = choice == STOP ? FAILED : SKIPPED;
+                    break;          // lanjut ke langkah berikutnya
                 }
+                job.status = choice == STOP ? FAILED : SKIPPED;
                 clean(step);
                 return choice == STOP;
             }
             clean(step);
         }
-        job.status = warned ? WARNED : OK;
+        boolean any = false;
+        for (Step step : job.steps) any |= step.done;
+        job.status = !any ? FAILED : job.allDone() && !job.warned ? OK : WARNED;
         return false;
     }
 
@@ -238,10 +276,15 @@ public class JobService extends Service {
             File[] files = step.splitDir.listFiles();
             if (files != null) for (File f : files) f.delete();
         }
-        if (!step.done && step.destination != null) delete(step.destination);
+        if (!step.done) {
+            if (step.partial != null) delete(step.partial);
+            else if (step.destination != null && !step.keepDestination) delete(step.destination);
+            step.partial = null;
+        }
     }
 
     private int ask(Job job) {
+        long asked = System.currentTimeMillis();
         synchronized (wait) {
             answer = -1;
             question = job;
@@ -262,22 +305,58 @@ public class JobService extends Service {
             question = null;
         }
         manager.cancel(QUESTION);
+        pausedFor += System.currentTimeMillis() - asked;
         changed();
         return answer < 0 ? STOP : answer;
     }
 
     /** Menyimpan hasil yang tidak lengkap dengan akhiran _peringatan. */
     private boolean salvage(Step step) {
-        if (step.folder == null || step.temp == null || step.temp.length() == 0) return false;
+        if (step.fileName == null) return false;
         int dot = step.fileName.lastIndexOf('.');
-        String name = step.fileName.substring(0, dot) + "_peringatan" + step.fileName.substring(dot);
+        String name = dot < 0 ? step.fileName + "_peringatan"
+                : step.fileName.substring(0, dot) + "_peringatan" + step.fileName.substring(dot);
+        if (step.partial != null && length(step.partial) > 0) {
+            Uri kept = step.partial;
+            try {
+                Uri renamed = DocumentsContract.renameDocument(getContentResolver(), kept, name);
+                if (renamed != null) kept = renamed;
+            } catch (Exception ignored) {
+            }
+            step.saved.add(kept);
+            step.partial = null;
+            return true;
+        }
+        if (step.folder == null || step.temp == null || step.temp.length() == 0) return false;
         Uri to = null;
         try {
             to = create(step.folder, name);
             copy(step.temp, to);
-            return !cancelled;
+            if (cancelled) return false;
+            if (step.partial != null) delete(step.partial);
+            step.partial = null;
+            step.saved.add(to);
+            return true;
         } catch (Exception e) {
             if (to != null) delete(to);
+            return false;
+        }
+    }
+
+    private long length(Uri uri) {
+        try (ParcelFileDescriptor p = getContentResolver().openFileDescriptor(uri, "r")) {
+            return p.getStatSize();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** MKV harus bisa mundur saat ditulis; sebagian penyedia hanya memberi aliran satu arah. */
+    private boolean seekable(Uri uri) {
+        try (ParcelFileDescriptor p = getContentResolver().openFileDescriptor(uri, "rw")) {
+            Os.lseek(p.getFileDescriptor(), 0, OsConstants.SEEK_CUR);
+            return OsConstants.S_ISREG(Os.fstat(p.getFileDescriptor()).st_mode);
+        } catch (Exception e) {
             return false;
         }
     }
@@ -285,7 +364,7 @@ public class JobService extends Service {
     private Uri create(Uri folder, String name) throws Exception {
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder));
         Uri made = DocumentsContract.createDocument(getContentResolver(), parent, "application/octet-stream", name);
-        if (made == null) throw new java.io.IOException("Tidak bisa membuat " + name);
+        if (made == null) throw new java.io.IOException("Cannot create " + name);
         return made;
     }
 
@@ -309,20 +388,42 @@ public class JobService extends Service {
         try {
             if (step.temp != null) step.temp.delete();
             update(number, index, count, 0, 0, true);
-            if (step.text != null || step.probe != null) {
+            if (step.text != null || step.probe != null || step.maker != null) {
                 String text = step.text;
-                if (text == null) {
-                    FFprobeSession session = FFprobeKit.executeWithArguments(step.probe.make());
+                if (step.maker != null) {
+                    text = step.maker.make();
+                    if (text == null) return "WebVTT: no subtitle found";
+                } else if (text == null) {
+                    FFprobeSession session = FFprobeKit.executeWithArguments(step.probe.make(null));
                     text = Core.timestamps(session.getOutput());
-                    if (text.isEmpty()) return "Timestamp tidak terbaca. " + session.getOutput();
+                    if (text.isEmpty()) return "Cannot read timestamps. " + session.getOutput();
                 }
                 Uri to = step.destination;
                 if (to == null) made.add(to = create(step.folder, step.fileName));
                 write(to, text);
+                step.saved.clear();
+                step.saved.add(to);
             } else {
+                Uri direct = null;
+                String output = step.temp.getAbsolutePath();
+                // tujuan yang sudah berisi bisa saja file sumber: baru ditimpa setelah hasil jadi
+                if (step.partial == null && step.destination != null && length(step.destination) > 0)
+                    step.keepDestination = true;
+                if (step.direct && step.splitDir == null && !step.keepDestination) {
+                    if (step.partial != null && step.destination == null) delete(step.partial);
+                    step.partial = null;
+                    Uri to = step.destination != null ? step.destination : create(step.folder, step.fileName);
+                    step.partial = to;
+                    if (seekable(to)) {
+                        direct = to;
+                        output = FFmpegKitConfig.getSafParameter(getApplicationContext(), to, "rw");
+                    } else {
+                        usedTemp = true;
+                    }
+                }
                 CountDownLatch latch = new CountDownLatch(1);
                 FFmpegSession[] finished = new FFmpegSession[1];
-                FFmpegKit.executeWithArgumentsAsync(step.command.make(), session -> {
+                FFmpegKit.executeWithArgumentsAsync(step.command.make(output), session -> {
                     finished[0] = session;
                     latch.countDown();
                 }, null, statistics -> {
@@ -339,9 +440,16 @@ public class JobService extends Service {
                     String failure = split(step, made);
                     if (failure != null) return failure;
                 } else {
-                    Uri to = step.destination;
-                    if (to == null) made.add(to = create(step.folder, step.fileName));
-                    copy(step.temp, to);
+                    Uri to = direct;
+                    if (to == null) {
+                        // cadangan: lewat file sementara, atau hasil kecil (cover, lampiran)
+                        to = step.partial != null ? step.partial : step.destination;
+                        if (to == null) made.add(to = create(step.folder, step.fileName));
+                        copy(step.temp, to);
+                    }
+                    step.saved.clear();
+                    step.saved.add(to);
+                    if (!cancelled) step.partial = null;
                 }
             }
             success = !cancelled;
@@ -377,6 +485,7 @@ public class JobService extends Service {
 
     private String split(Step step, List<Uri> made) throws Exception {
         step.splitDir.mkdirs();
+        step.saved.clear();
         File[] old = step.splitDir.listFiles();
         if (old != null) for (File f : old) f.delete();
         List<Core.Chapter> chapters = step.keepChapters ? chapters(step.temp) : new ArrayList<>();
@@ -421,6 +530,7 @@ public class JobService extends Service {
             made.add(to);
             copy(part, to);
             part.delete();
+            step.saved.add(to);
         }
         return null;
     }
@@ -431,6 +541,10 @@ public class JobService extends Service {
         percent = stepPercent < 0 && count == 1 && total == 1 ? -1 : (number * 100 + inJob) / total;
         bytes = size;
         long now = System.currentTimeMillis();
+        long elapsed = now - startedAt - pausedFor;
+        if (percent >= 0 && startPercent < 0) startPercent = percent;
+        eta = percent > startPercent + 1 && elapsed > 3000
+                ? elapsed * (100 - percent) / (percent - startPercent) / 1000 : -1;
         if (now - lastNotify < 700 && !force) return;
         lastNotify = now;
         ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(PROGRESS, progressNotification());
@@ -465,6 +579,7 @@ public class JobService extends Service {
         PendingIntent cancelIntent = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE);
         return builder(CHANNEL)
                 .setContentTitle(title())
+                .setContentText(eta >= 0 ? etaText + " " + Core.remaining(eta, units) : null)
                 .setProgress(100, Math.max(0, percent), percent < 0)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -479,6 +594,8 @@ public class JobService extends Service {
         percent = -1;
         current = 0;
         bytes = 0;
+        eta = -1;
+        usedTemp = false;
         result = null;
         error = null;
         question = null;
